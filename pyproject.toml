@@ -4,22 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "enkp-state-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Probabilistic hidden-state estimation for wearable biosignals (HMM + Bayesian uncertainty + personal-baseline normalization)."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Hamza El Ouahdani", email = "hamzaelouahdani28@gmail.com" }]
 keywords = ["wearables", "biosignals", "hmm", "bayesian", "hrv", "sports-science", "digital-health", "enkp", "ncwp"]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["numpy>=1.23", "scipy>=1.9"]
 
 [project.optional-dependencies]
 demo = ["matplotlib>=3.6"]
+app = ["streamlit>=1.50", "plotly>=5.18", "matplotlib>=3.6"]
 dev = ["pytest>=7.0", "matplotlib>=3.6"]
 
 [project.urls]
-Homepage = "https://github.com/hamzadatablock/enkp-state-engine"
-Repository = "https://github.com/hamzadatablock/enkp-state-engine"
+Homepage = "https://github.com/Hamzadatablok/enkp-state-engine"
+Repository = "https://github.com/Hamzadatablok/enkp-state-engine"
+
+[project.scripts]
+enkp-demo = "enkp_state.demo:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

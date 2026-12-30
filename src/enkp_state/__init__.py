@@ -13,6 +13,7 @@ Part of the ENKP / NCWP research programme (H. El Ouahdani).
 """
 from .bayesian_recovery import BayesianRecoveryModel, build_recovery_target
 from .hmm import GaussianHMM
+from .metrics import interval_coverage, phase_agreement
 from .normalization import (
     PersonalNormalizer,
     delta_from_baseline,
@@ -31,7 +32,7 @@ from .signals import (
     stack_features,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "GaussianHMM",
     "PHASES",
@@ -44,6 +45,8 @@ __all__ = [
     "personal_zscore",
     "StateEstimationPipeline",
     "DayEstimate",
+    "phase_agreement",
+    "interval_coverage",
     "SubjectProfile",
     "generate_subject",
     "generate_cohort",

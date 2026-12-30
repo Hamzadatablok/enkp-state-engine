@@ -143,12 +143,25 @@ def impute_missing(x: np.ndarray) -> np.ndarray:
 
 def smooth(x: np.ndarray, window: int = 3) -> np.ndarray:
     """Small centred moving average to attenuate day-to-day motion artefacts
-    without erasing the phase-driven trend."""
+    without erasing the phase-driven trend.
+
+    Edge-aware: near the start and end of the series the average is taken over
+    the days that actually exist. (A plain ``np.convolve(..., mode="same")``
+    pads with zeros, which pulled the first and the *latest* day about one
+    third toward zero — exactly the day a wearable reports as "today".)
+    NaNs are ignored inside each window.
+    """
     x = np.asarray(x, dtype=float)
     if window <= 1:
-        return x
-    kernel = np.ones(window) / window
-    return np.convolve(x, kernel, mode="same")
+        return x.copy()
+    kernel = np.ones(window)
+    valid = ~np.isnan(x)
+    total = np.convolve(np.where(valid, x, 0.0), kernel, mode="same")
+    count = np.convolve(valid.astype(float), kernel, mode="same")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = total / count
+    out[count == 0] = np.nan
+    return out
 
 
 def stack_features(signals: dict, order=_SIGNALS) -> np.ndarray:

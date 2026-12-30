@@ -9,10 +9,15 @@ End-to-end ENKP state-estimation pipeline.
 
 The output is a per-day record a wearable UI could render directly:
     { day, phase_probabilities, most_likely_phase, recovery_mean, recovery_ci }
+
+Two kinds of phase probability are returned for every day:
+    phase_probs       smoothed posterior P(phase_t | all days)  -> best for review
+    phase_probs_live  filtered posterior P(phase_t | days <= t) -> what a device
+                      could honestly show on the morning of day t
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -30,21 +35,77 @@ class DayEstimate:
     recovery_mean: float
     recovery_lo: float
     recovery_hi: float
+    # Online ("as of that morning") probabilities: use only days <= t.
+    phase_probs_live: dict = field(default_factory=dict)
 
 
 class StateEstimationPipeline:
-    def __init__(self, n_phases: int = 4, baseline_window: int = 14):
+    """Raw daily signals -> hidden-phase probabilities + recovery score.
+
+    Parameters
+    ----------
+    n_phases : int
+        Number of hidden phases.
+    baseline_window : int
+        Days in the causal personal baseline (``normalization="rolling"``).
+        28 days by default: a 14-day window is about as long as one phase
+        cycle, so the baseline absorbed the very shifts we want to detect.
+    normalization : {"rolling", "history"}
+        "rolling" (default) — causal personal z-scores, past days only. Safe
+        for live, day-by-day use.
+        "history" — z-scores against the person's whole record. Uses future
+        days to set the baseline, so it is for reviewing a finished period,
+        not for a live "today" answer.
+    smooth_window : int
+        Optional moving average before the HMM. Off (1) by default: the HMM's
+        transition matrix already smooths over time, and pre-smoothing made the
+        model over-confident on the synthetic benchmark.
+    n_init : int
+        EM restarts for the HMM; the best log-likelihood run is kept.
+    covariance_type : {"diag", "full"}
+        Per-phase emission covariance.
+    """
+
+    def __init__(
+        self,
+        n_phases: int = 4,
+        baseline_window: int = 28,
+        normalization: str = "rolling",
+        smooth_window: int = 1,
+        n_init: int = 5,
+        covariance_type: str = "diag",
+    ):
+        if normalization not in {"rolling", "history"}:
+            raise ValueError("normalization must be 'rolling' or 'history'")
         self.n_phases = n_phases
+        self.normalization = normalization
+        self.smooth_window = smooth_window
         self.normalizer = PersonalNormalizer(window=baseline_window, method="zscore")
-        self.hmm = GaussianHMM(n_states=n_phases, n_iter=50)
+        self.hmm = GaussianHMM(
+            n_states=n_phases, n_iter=50, n_init=n_init, covariance_type=covariance_type
+        )
         self.bayes = BayesianRecoveryModel()
         self._hrv_index = _SIGNALS.index("hrv")
+        self._hist_mu = None
+        self._hist_sd = None
+
+    # ------------------------------------------------------------------ #
+    def _features(self, signals: dict, fit: bool = False) -> np.ndarray:
+        """impute gaps -> optional smoothing -> personal normalization"""
+        X = stack_features(signals)
+        if self.smooth_window > 1:
+            X = np.column_stack(
+                [smooth(X[:, j], self.smooth_window) for j in range(X.shape[1])]
+            )
+        if self.normalization == "rolling":
+            return self.normalizer.transform(X)
+        if fit:
+            self._hist_mu = X.mean(axis=0)
+            self._hist_sd = X.std(axis=0) + 1e-8
+        return (X - self._hist_mu) / self._hist_sd
 
     def fit(self, signals: dict, recovery_target: np.ndarray | None = None):
-        # --- preprocess + normalize -------------------------------------- #
-        X = stack_features(signals)
-        X = np.column_stack([smooth(X[:, j], 3) for j in range(X.shape[1])])
-        Z = self.normalizer.transform(X)
+        Z = self._features(signals, fit=True)
 
         # --- HMM: learn hidden phases unsupervised ----------------------- #
         self.hmm.fit(Z)
@@ -56,6 +117,7 @@ class StateEstimationPipeline:
         if recovery_target is None:
             recovery_target = self._synthetic_recovery(Z)
         self.bayes.fit(Z, recovery_target)
+        self.recovery_target_ = np.asarray(recovery_target, dtype=float)
         self._last_Z = Z
         return self
 
@@ -74,16 +136,13 @@ class StateEstimationPipeline:
             - 0.3 * Z[:, idx["skin_temp"]]
         )
         rng = np.random.default_rng(0)
-        score = 60 + 11 * drive + rng.normal(0, 3, size=len(drive))
+        score = 60 + 8 * drive + rng.normal(0, 3, size=len(drive))
         return np.clip(score, 0, 100)
 
     def estimate(self, signals: dict | None = None):
-        Z = self._last_Z if signals is None else self.normalizer.transform(
-            np.column_stack(
-                [smooth(stack_features(signals)[:, j], 3) for j in range(len(_SIGNALS))]
-            )
-        )
+        Z = self._last_Z if signals is None else self._features(signals)
         proba = self.hmm.predict_proba(Z)
+        live = self.hmm.filter_proba(Z)
         path = self.hmm.viterbi(Z)
         mean, std = self.bayes.predict(Z, return_std=True)
         lo, hi = mean - 1.96 * std, mean + 1.96 * std
@@ -98,6 +157,9 @@ class StateEstimationPipeline:
                     recovery_mean=float(np.clip(mean[t], 0, 100)),
                     recovery_lo=float(np.clip(lo[t], 0, 100)),
                     recovery_hi=float(np.clip(hi[t], 0, 100)),
+                    phase_probs_live={
+                        PHASES[s]: float(live[t, s]) for s in range(self.n_phases)
+                    },
                 )
             )
         return out

@@ -14,6 +14,8 @@ from plotly.subplots import make_subplots
 
 from enkp_state import (
     PHASES,
+    check_quality,
+    generate_hand_logged,
     StateEstimationPipeline,
     SubjectProfile,
     generate_subject,
@@ -165,3 +167,29 @@ with st.expander("Model diagnostics"):
         "Results vary by seed; on some simulated subjects EM settles on a poor "
         "solution and agreement drops — that is shown, not hidden."
     )
+
+
+# --------------------------------------------------------- data-quality gate #
+st.subheader("Data-quality gate")
+st.caption(
+    "Before the HMM runs, the gate checks whether the log can carry hidden states at all. "
+    "Both inputs below are simulated."
+)
+import datetime as _dt  # noqa: E402
+
+choice = st.radio("Input", ["Simulated wearable signals", "Simulated hand-written diary"],
+                  horizontal=True, key="gate_input")
+if choice.startswith("Simulated wearable"):
+    q = check_quality(r["signals"], dates=[_dt.date(2026, 1, 1) + _dt.timedelta(days=i)
+                                           for i in range(n_days)])
+else:
+    cols, qdates = generate_hand_logged(n_days=240, seed=int(seed))
+    q = check_quality(cols, dates=qdates)
+box = {"ok": st.success, "warn": st.warning, "fail": st.error}[q.verdict]
+box(f"Verdict: {q.verdict.upper()} — " + " ".join(q.reasons))
+st.dataframe(
+    [{"column": c.name, "flags": "; ".join(c.flags) or "—",
+      "most common value": c.top_value, "share of days": f"{c.top_share*100:.0f}%",
+      "missing": f"{c.missing_share*100:.0f}%"} for c in q.columns],
+    hide_index=True, width="stretch",
+)

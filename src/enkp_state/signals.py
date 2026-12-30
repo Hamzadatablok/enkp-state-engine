@@ -168,3 +168,52 @@ def stack_features(signals: dict, order=_SIGNALS) -> np.ndarray:
     """Assemble a (n_days, n_features) matrix, imputing gaps first."""
     cols = [impute_missing(signals[s]) for s in order]
     return np.column_stack(cols)
+
+
+# ----------------------------------------------------------------------------- #
+#  Simulated hand-logged diary (for the data-quality gate demo)                 #
+# ----------------------------------------------------------------------------- #
+def generate_hand_logged(n_days: int = 240, seed: int | None = 0, gap_after: int | None = None):
+    """A SIMULATED hand-written daily log with the habits that make diaries
+    hard to model: one value typed most days, numbers rounded to 0 or 5,
+    columns that never change, 0 typed when something was not measured, and
+    no wearable signals (no HRV, skin temperature or breathing rate).
+
+    The patterns are generic; the values are random and belong to no one.
+    Returns (columns, dates) ready for ``quality.check_quality``.
+    """
+    import datetime as _dt
+
+    rng = np.random.default_rng(seed)
+    start = _dt.date(2026, 1, 1)
+    days = list(range(n_days))
+    if gap_after is not None:
+        days = days[:gap_after]
+    dates = [start + _dt.timedelta(days=i) for i in days]
+    n = len(dates)
+
+    def heaped(center, spread, habit, habit_p):
+        v = np.round(rng.normal(center, spread, n) / 5) * 5      # rounded to 0/5
+        v[rng.random(n) < habit_p] = habit                       # the habitual number
+        return v
+
+    hr = heaped(70, 8, 60, 0.25)
+    sys_bp = heaped(122, 6, 120, 0.55)
+    dia_bp = heaped(78, 4, 80, 0.55)
+    sleep = np.where(rng.random(n) < 0.8, 7.0, rng.choice([6.0, 6.5, 7.5, 8.0], n))
+    off = rng.random(n) < 0.02                                    # "not measured" typed as 0
+    for a in (hr, sys_bp, dia_bp):
+        a[off] = 0
+    return {
+        "heart_rate": hr,
+        "bp_systolic": sys_bp,
+        "bp_diastolic": dia_bp,
+        "sleep_hours": sleep,
+        "sleep_quality_label": rng.choice(["good", "poor"], n, p=[0.85, 0.15]),
+        "fatigue_level": rng.choice(["normal", "high"], n, p=[0.92, 0.08]),
+        "energy": rng.choice([2, 3, 4, 5], n, p=[0.05, 0.55, 0.32, 0.08]).astype(float),
+        "pain_lower_back": np.zeros(n),
+        "palpitations": np.array(["no"] * n),
+        "weight_kg": np.where(rng.random(n) < 0.75, 80.0, rng.choice([78.0, 79.0, 81.0, 82.0], n)),
+        "custom_score": np.full(n, np.nan),
+    }, dates

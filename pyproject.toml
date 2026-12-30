@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "enkp-state-engine"
-version = "0.2.0"
+version = "0.3.0"
 description = "Probabilistic hidden-state estimation for wearable biosignals (HMM + Bayesian uncertainty + personal-baseline normalization)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -24,6 +24,7 @@ Repository = "https://github.com/Hamzadatablok/enkp-state-engine"
 
 [project.scripts]
 enkp-demo = "enkp_state.demo:main"
+enkp-check = "enkp_state.check:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -24,6 +24,7 @@ import numpy as np
 from .bayesian_recovery import BayesianRecoveryModel
 from .hmm import GaussianHMM
 from .normalization import PersonalNormalizer
+from .quality import REQUIRED_SIGNALS, DataQualityError, check_quality, enforce
 from .signals import PHASES, _SIGNALS, smooth, stack_features
 
 
@@ -64,6 +65,11 @@ class StateEstimationPipeline:
         EM restarts for the HMM; the best log-likelihood run is kept.
     covariance_type : {"diag", "full"}
         Per-phase emission covariance.
+    quality_gate : {"warn", "strict", "off"}
+        Data-quality gate run at the start of ``fit`` (see ``quality.py``).
+        "warn" (default) warns when the data is coarse, "strict" refuses to
+        fit when the gate fails. A required signal that is absent always
+        raises ``DataQualityError``: there is nothing to fit on.
     """
 
     def __init__(
@@ -74,7 +80,12 @@ class StateEstimationPipeline:
         smooth_window: int = 1,
         n_init: int = 5,
         covariance_type: str = "diag",
+        quality_gate: str = "warn",
     ):
+        if quality_gate not in {"warn", "strict", "off"}:
+            raise ValueError("quality_gate must be 'warn', 'strict' or 'off'")
+        self.quality_gate = quality_gate
+        self.quality_report_ = None
         if normalization not in {"rolling", "history"}:
             raise ValueError("normalization must be 'rolling' or 'history'")
         self.n_phases = n_phases
@@ -104,7 +115,14 @@ class StateEstimationPipeline:
             self._hist_sd = X.std(axis=0) + 1e-8
         return (X - self._hist_mu) / self._hist_sd
 
-    def fit(self, signals: dict, recovery_target: np.ndarray | None = None):
+    def fit(self, signals: dict, recovery_target: np.ndarray | None = None, dates=None):
+        missing = [s for s in REQUIRED_SIGNALS if s not in signals]
+        if self.quality_gate != "off" or missing:
+            report = check_quality(signals, dates=dates)
+            self.quality_report_ = report
+            if missing:
+                raise DataQualityError(report)
+            enforce(report, self.quality_gate)
         Z = self._features(signals, fit=True)
 
         # --- HMM: learn hidden phases unsupervised ----------------------- #
